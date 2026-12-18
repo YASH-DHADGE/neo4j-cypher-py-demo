@@ -1,0 +1,320 @@
+### Q1. How many nodes of each kind are there?
+MATCH (n)
+RETURN labels(n)[0] AS label, count(*) AS nodes
+ORDER BY nodes DESC
+
+label         | nodes
+--------------+------
+Order         | 5000 
+Customer      | 1440 
+Product       | 23   
+City          | 10   
+State         | 9    
+Category      | 5    
+PaymentMethod | 5    
+
+### Q2. How many relationships of each kind are there?
+MATCH ()-[r]->()
+RETURN type(r) AS relationship, count(*) AS total
+ORDER BY total DESC
+
+relationship | total
+-------------+------
+PLACED       | 5000 
+CONTAINS     | 5000 
+SHIPPED_TO   | 5000 
+PAID_WITH    | 5000 
+IN_CATEGORY  | 23   
+IN_STATE     | 10   
+
+### Q3. Filtering: the biggest delivered orders
+MATCH (o:Order)
+WHERE o.status = 'Delivered' AND o.total_amount >= 20000
+RETURN o.order_id AS order_id, o.total_amount AS amount, o.rating AS rating
+ORDER BY amount DESC
+LIMIT 10
+
+order_id | amount  | rating
+---------+---------+-------
+ORD00824 | 59996.0 | 4     
+ORD01174 | 59996.0 | 5     
+ORD00521 | 56996.2 | 3     
+ORD03029 | 56996.2 | 3     
+ORD01869 | 56996.2 | 5     
+ORD04073 | 53996.4 | 1     
+ORD00286 | 50996.6 | 4     
+ORD00399 | 44997.0 | 4     
+ORD00029 | 44997.0 | 5     
+ORD01414 | 44997.0 | 4     
+
+### Q4. Traversal: everything one customer bought
+MATCH (:Customer {customer_id: 'CUST0183'})-[:PLACED]->(o:Order)-[line:CONTAINS]->(p:Product)
+RETURN o.order_id AS order_id, toString(date(o.ordered_at)) AS date,
+       p.name AS product, line.quantity AS quantity, o.total_amount AS amount
+ORDER BY date
+
+order_id | date       | product      | quantity | amount
+---------+------------+--------------+----------+-------
+ORD00001 | 2026-01-01 | Women Kurta  | 3        | 3597.0
+ORD01012 | 2026-03-26 | Lipstick Set | 1        | 679.15
+
+### Q5. Aggregation: net revenue by category
+MATCH (o:Order)-[:CONTAINS]->(:Product)-[:IN_CATEGORY]->(c:Category)
+WHERE NOT o.status IN ['Cancelled', 'Returned']
+RETURN c.name AS category, count(o) AS orders, round(sum(o.total_amount)) AS net_revenue
+ORDER BY net_revenue DESC
+
+category       | orders | net_revenue
+---------------+--------+------------
+Electronics    | 1157   | 7614460.0  
+Fashion        | 1300   | 2143412.0  
+Home & Kitchen | 850    | 1452924.0  
+Beauty         | 659    | 756361.0   
+Books          | 449    | 360478.0   
+
+### Q6. Multi-hop: orders and net revenue for each city and its state
+MATCH (o:Order)-[:SHIPPED_TO]->(city:City)-[:IN_STATE]->(state:State)
+RETURN state.name AS state, city.name AS city, count(o) AS orders,
+       round(sum(CASE WHEN o.status IN ['Cancelled', 'Returned'] THEN 0 ELSE o.total_amount END))
+         AS net_revenue
+ORDER BY net_revenue DESC
+
+state         | city      | orders | net_revenue
+--------------+-----------+--------+------------
+Maharashtra   | Mumbai    | 922    | 2318441.0  
+Delhi         | Delhi     | 838    | 1865037.0  
+Karnataka     | Bengaluru | 757    | 1799092.0  
+Telangana     | Hyderabad | 552    | 1707506.0  
+Maharashtra   | Pune      | 471    | 1205054.0  
+Tamil Nadu    | Chennai   | 469    | 951940.0   
+West Bengal   | Kolkata   | 365    | 815818.0   
+Rajasthan     | Jaipur    | 204    | 695103.0   
+Gujarat       | Ahmedabad | 262    | 633770.0   
+Uttar Pradesh | Lucknow   | 160    | 335875.0   
+
+### Q7. Top 5 customers by money spent
+MATCH (c:Customer)-[:PLACED]->(o:Order)
+WHERE NOT o.status IN ['Cancelled', 'Returned']
+RETURN c.customer_id AS customer, count(o) AS orders, round(sum(o.total_amount)) AS spent
+ORDER BY spent DESC
+LIMIT 5
+
+customer | orders | spent  
+---------+--------+--------
+CUST0169 | 6      | 90070.0
+CUST1254 | 3      | 82314.0
+CUST0184 | 3      | 76193.0
+CUST0017 | 5      | 75868.0
+CUST0833 | 7      | 72538.0
+
+### Q8. Which payment methods are used?
+MATCH (o:Order)-[:PAID_WITH]->(m:PaymentMethod)
+RETURN m.name AS method, count(o) AS orders
+ORDER BY orders DESC
+
+method           | orders
+-----------------+-------
+UPI              | 2227  
+Credit Card      | 996   
+Cash on Delivery | 782   
+Debit Card       | 710   
+Net Banking      | 285   
+
+### Q9. WITH and collect: the best-selling product in each city
+MATCH (city:City)<-[:SHIPPED_TO]-(:Order)-[line:CONTAINS]->(p:Product)
+WITH city, p, sum(line.quantity) AS units
+ORDER BY units DESC, p.name
+WITH city, collect({product: p.name, units: units})[0] AS best
+RETURN city.name AS city, best.product AS product, best.units AS units
+ORDER BY units DESC
+
+city      | product            | units
+----------+--------------------+------
+Mumbai    | Leather Wallet     | 89   
+Delhi     | Running Shoes      | 81   
+Bengaluru | Men Cotton Shirt   | 76   
+Hyderabad | Denim Jeans        | 71   
+Pune      | Denim Jeans        | 53   
+Chennai   | Denim Jeans        | 46   
+Kolkata   | Leather Wallet     | 38   
+Jaipur    | Android Smartphone | 33   
+Ahmedabad | Smart Watch        | 31   
+Lucknow   | Bluetooth Speaker  | 30   
+
+### Q10. OPTIONAL MATCH: returns for every product, including products with none
+MATCH (p:Product)
+OPTIONAL MATCH (p)<-[:CONTAINS]-(o:Order {status: 'Returned'})
+RETURN p.name AS product, count(o) AS returns
+ORDER BY returns DESC, product
+
+product                 | returns
+------------------------+--------
+Mixer Grinder           | 21     
+Leather Wallet          | 17     
+Denim Jeans             | 16     
+Men Cotton Shirt        | 15     
+Power Bank              | 15     
+Android Smartphone      | 13     
+Bluetooth Speaker       | 13     
+Wireless Earbuds        | 13     
+Women Kurta             | 13     
+LED Desk Lamp           | 10     
+Running Shoes           | 10     
+Exam Guide              | 9      
+Mystery Novel           | 9      
+Smart Watch             | 9      
+Face Serum              | 8      
+Hair Dryer              | 8      
+Non-Stick Pan           | 7      
+Sunscreen               | 7      
+Water Bottle            | 7      
+Python Programming Book | 6      
+Data Science Handbook   | 5      
+Bedsheet Set            | 4      
+Lipstick Set            | 3      
+
+### Q11. Recommendation: customers who bought Running Shoes also bought...
+MATCH (:Product {name: 'Running Shoes'})<-[:CONTAINS]-(:Order)<-[:PLACED]-(c:Customer)
+MATCH (c)-[:PLACED]->(:Order)-[:CONTAINS]->(other:Product)
+WHERE other.name <> 'Running Shoes'
+RETURN other.name AS product, count(DISTINCT c) AS customers
+ORDER BY customers DESC, product
+LIMIT 5
+
+product           | customers
+------------------+----------
+Leather Wallet    | 52       
+Denim Jeans       | 49       
+Bluetooth Speaker | 40       
+Wireless Earbuds  | 40       
+Men Cotton Shirt  | 39       
+
+### Q12. Do slow deliveries get lower ratings?
+MATCH (o:Order)
+WHERE o.rating IS NOT NULL
+RETURN o.delivery_days AS delivery_days, round(avg(o.rating), 2) AS avg_rating,
+       count(*) AS orders
+ORDER BY delivery_days
+
+delivery_days | avg_rating | orders
+--------------+------------+-------
+1             | 4.19       | 599   
+2             | 4.24       | 572   
+3             | 4.21       | 607   
+4             | 4.1        | 606   
+5             | 3.39       | 553   
+6             | 3.41       | 557   
+7             | 3.41       | 598   
+
+### Q13. Similar customers (Jaccard): shared products divided by all products of both
+MATCH (me:Customer {customer_id: 'CUST0169'})-[:PLACED]->()-[:CONTAINS]->(p:Product)
+WITH me, collect(DISTINCT p) AS mine
+MATCH (other:Customer)-[:PLACED]->()-[:CONTAINS]->(p:Product)
+WHERE other <> me
+WITH mine, other, collect(DISTINCT p) AS theirs
+WITH other, size([x IN theirs WHERE x IN mine]) AS shared, size(mine) AS my_count,
+     size(theirs) AS their_count
+WHERE shared > 0
+RETURN other.customer_id AS customer, shared,
+       round(1.0 * shared / (my_count + their_count - shared), 2) AS similarity
+ORDER BY similarity DESC, shared DESC, customer
+LIMIT 5
+
+customer | shared | similarity
+---------+--------+-----------
+CUST0102 | 4      | 0.67      
+CUST1077 | 4      | 0.67      
+CUST0659 | 3      | 0.6       
+CUST0668 | 3      | 0.6       
+CUST0710 | 3      | 0.6       
+
+### Q14. Scored recommendation: products that similar customers bought and this one has not
+MATCH (me:Customer {customer_id: 'CUST0169'})-[:PLACED]->()-[:CONTAINS]->(p:Product)
+WITH me, collect(DISTINCT p) AS mine
+MATCH (other:Customer)-[:PLACED]->()-[:CONTAINS]->(p:Product)
+WHERE other <> me AND p IN mine
+WITH mine, other, count(DISTINCT p) AS overlap
+WHERE overlap >= 2
+MATCH (other)-[:PLACED]->()-[:CONTAINS]->(rec:Product)
+WHERE NOT rec IN mine
+WITH DISTINCT rec, other, overlap
+RETURN rec.name AS product, count(other) AS similar_customers, sum(overlap) AS score
+ORDER BY score DESC, product
+LIMIT 5
+
+product           | similar_customers | score
+------------------+-------------------+------
+Denim Jeans       | 64                | 137  
+Women Kurta       | 54                | 121  
+Bluetooth Speaker | 51                | 110  
+LED Desk Lamp     | 46                | 104  
+Running Shoes     | 44                | 100  
+
+### Q15. Shortest path: how are two customers connected?
+MATCH (a:Customer {customer_id: 'CUST0183'}), (b:Customer {customer_id: 'CUST0169'})
+MATCH path = shortestPath((a)-[:PLACED|CONTAINS*..8]-(b))
+RETURN [n IN nodes(path) | coalesce(n.customer_id, n.order_id, n.name)] AS path,
+       length(path) AS hops
+
+path                                                                                                                | hops
+--------------------------------------------------------------------------------------------------------------------+-----
+['CUST0183', 'ORD00001', 'Women Kurta', 'ORD00807', 'CUST1165', 'ORD04495', 'Water Bottle', 'ORD04144', 'CUST0169'] | 8   
+
+### Q16. Product affinity: pairs most often bought by the same customer
+MATCH (a:Product)<-[:CONTAINS]-()<-[:PLACED]-(c:Customer)-[:PLACED]->()-[:CONTAINS]->(b:Product)
+WHERE a.name < b.name
+RETURN a.name AS first_product, b.name AS second_product, count(DISTINCT c) AS customers
+ORDER BY customers DESC, first_product, second_product
+LIMIT 5
+
+first_product      | second_product   | customers
+-------------------+------------------+----------
+Denim Jeans        | Men Cotton Shirt | 61       
+Android Smartphone | Men Cotton Shirt | 56       
+Men Cotton Shirt   | Smart Watch      | 56       
+Leather Wallet     | Men Cotton Shirt | 52       
+Leather Wallet     | Running Shoes    | 52       
+
+### Q17. Subquery (CALL): the top 2 products in every category by net revenue
+MATCH (c:Category)
+CALL (c) {
+  MATCH (c)<-[:IN_CATEGORY]-(p:Product)<-[:CONTAINS]-(o:Order)
+  WHERE NOT o.status IN ['Cancelled', 'Returned']
+  RETURN p.name AS product, round(sum(o.total_amount)) AS revenue
+  ORDER BY revenue DESC
+  LIMIT 2
+}
+RETURN c.name AS category, product, revenue
+ORDER BY category, revenue DESC
+
+category       | product                 | revenue  
+---------------+-------------------------+----------
+Beauty         | Hair Dryer              | 321840.0 
+Beauty         | Lipstick Set            | 188724.0 
+Books          | Data Science Handbook   | 125680.0 
+Books          | Python Programming Book | 98559.0  
+Electronics    | Android Smartphone      | 4610693.0
+Electronics    | Smart Watch             | 1359860.0
+Fashion        | Running Shoes           | 710057.0 
+Fashion        | Denim Jeans             | 534019.0 
+Home & Kitchen | Mixer Grinder           | 750687.0 
+Home & Kitchen | Bedsheet Set            | 255737.0 
+
+### Q18. Dates: orders and order value for each month
+MATCH (o:Order)
+RETURN o.ordered_at.month AS month, count(o) AS orders, round(sum(o.total_amount)) AS order_value
+ORDER BY month
+
+month | orders | order_value
+------+--------+------------
+1     | 353    | 1105875.0  
+2     | 354    | 1175516.0  
+3     | 379    | 1073613.0  
+4     | 382    | 1109982.0  
+5     | 404    | 1291778.0  
+6     | 361    | 1032213.0  
+7     | 445    | 1407404.0  
+8     | 445    | 1377015.0  
+9     | 474    | 1290540.0  
+10    | 710    | 1626143.0  
+11    | 693    | 1707336.0  

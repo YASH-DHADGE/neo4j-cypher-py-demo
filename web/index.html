@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Order graph demo</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f5f5f4; --surface: #ffffff; --text: #191919; --muted: #666666; --line: #e3e3e1;
+    --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #101010; --surface: #191919; --text: #efefef; --muted: #9c9c9c; --line: #333333;
+      --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px; background: var(--page); color: var(--text);
+         font: 14px/1.45 system-ui, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; display: grid; gap: 16px; }
+  h1 { font-size: 22px; margin: 0; }
+  h2 { font-size: 15px; margin: 0 0 12px; }
+  p { margin: 4px 0 0; color: var(--muted); }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+  .tile b { display: block; font-size: 28px; font-weight: 600; }
+  .tile span { color: var(--muted); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+  .bar { display: grid; grid-template-columns: 130px 1fr 90px; gap: 8px; align-items: center; padding: 3px 0; }
+  .bar i { display: block; height: 14px; background: var(--s1); border-radius: 0 4px 4px 0; }
+  .bar span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  select { font: inherit; padding: 6px 8px; margin-right: 8px; background: var(--surface);
+           color: var(--text); border: 1px solid var(--line); border-radius: 6px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  svg { width: 100%; height: auto; display: block; margin-top: 8px; }
+  svg text { fill: var(--text); font-size: 13px; paint-order: stroke; stroke: var(--surface); stroke-width: 4px; }
+  svg text.head { fill: var(--muted); }
+  svg line { stroke: var(--line); stroke-width: 2; }
+  svg circle { stroke: var(--surface); stroke-width: 2; }
+  #tip { position: fixed; display: none; pointer-events: none; background: var(--text); color: var(--surface);
+         padding: 6px 10px; border-radius: 6px; white-space: pre; font-size: 13px; }
+  @media (max-width: 800px) { .tiles, .two { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>E-commerce order graph</h1>
+    <p>Neo4j and Cypher from Python. The data is synthetic.</p>
+  </header>
+  <div class="tiles" id="tiles"></div>
+  <div class="two">
+    <section class="card"><h2>Net revenue by category (INR)</h2><div id="categories"></div></section>
+    <section class="card"><h2>Net revenue by city (INR)</h2><div id="cities"></div></section>
+  </div>
+  <section class="card">
+    <h2>One customer as a graph</h2>
+    <label>Customer (top 25 by spend) <select id="customer"></select></label>
+    <p id="shown"></p>
+    <svg id="graph" role="img" aria-label="Customer, orders, products and categories as a graph"></svg>
+  </section>
+  <div class="two">
+    <section class="card"><h2>Recommended for this customer</h2><div id="recommendations"></div></section>
+    <section class="card">
+      <h2>Customers who bought this also bought</h2>
+      <select id="product"></select>
+      <p>Number of customers</p>
+      <div id="also"></div>
+    </section>
+  </div>
+</main>
+<div id="tip"></div>
+
+<script>
+const byId = id => document.getElementById(id);
+const number = value => Math.round(value).toLocaleString('en-IN');
+
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+
+function hover(node, text) {
+  const tip = byId('tip');
+  node.addEventListener('mousemove', event => {
+    tip.textContent = text;
+    tip.style.display = 'block';
+    tip.style.left = Math.min(event.clientX + 12, innerWidth - tip.offsetWidth - 8) + 'px';
+    tip.style.top = event.clientY + 12 + 'px';
+  });
+  node.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+}
+
+async function get(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(url + ' returned ' + response.status);
+  return response.json();
+}
+
+function bars(target, rows) {
+  const max = Math.max(...rows.map(row => row.value), 1);
+  byId(target).replaceChildren(...rows.map(row => {
+    const line = el('div', undefined, 'bar');
+    const track = el('span');
+    const fill = el('i');
+    fill.style.width = (100 * row.value / max) + '%';
+    track.append(fill);
+    line.append(el('span', row.name), track, el('span', number(row.value)));
+    hover(line, row.name + ': ' + number(row.value));
+    return line;
+  }));
+}
+
+function svg(tag, attributes, text) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+// Four columns, one per node type: customer, order, product, category.
+function drawGraph(customerId, orders) {
+  const columns = [
+    { title: 'Customer', x: 30, colour: 'var(--s1)', nodes: new Map([[customerId, customerId]]) },
+    { title: 'Order (PLACED)', x: 270, colour: 'var(--s2)', nodes: new Map() },
+    { title: 'Product (CONTAINS)', x: 560, colour: 'var(--s3)', nodes: new Map() },
+    { title: 'Category (IN_CATEGORY)', x: 850, colour: 'var(--s4)', nodes: new Map() },
+  ];
+  for (const order of orders) {
+    columns[1].nodes.set(order.order_id,
+      `${order.order_id}\n${order.date}, ${order.status}\nINR ${number(order.amount)}, quantity ${order.quantity}`);
+    columns[2].nodes.set(order.product, order.product);
+    columns[3].nodes.set(order.category, order.category);
+  }
+  const height = 60 + 44 * Math.max(...columns.map(column => column.nodes.size));
+  const place = columns.map(column => {
+    const gap = (height - 40) / column.nodes.size;
+    return new Map([...column.nodes.keys()].map((key, i) => [key, [column.x, 40 + gap * (i + 0.5)]]));
+  });
+
+  const chart = byId('graph');
+  chart.setAttribute('viewBox', `0 0 1040 ${height}`);
+  chart.replaceChildren();
+  const link = (from, to) => chart.append(svg('line', { x1: from[0], y1: from[1], x2: to[0], y2: to[1] }));
+  for (const order of orders) {
+    link(place[0].get(customerId), place[1].get(order.order_id));
+    link(place[1].get(order.order_id), place[2].get(order.product));
+    link(place[2].get(order.product), place[3].get(order.category));
+  }
+  columns.forEach((column, i) => {
+    chart.append(svg('text', { x: column.x - 10, y: 18, class: 'head' }, column.title));
+    for (const [key, description] of column.nodes) {
+      const [x, y] = place[i].get(key);
+      const dot = svg('circle', { cx: x, cy: y, r: 10, fill: column.colour });
+      hover(dot, description);
+      chart.append(dot, svg('text', { x: x + 16, y: y + 4 }, key));
+    }
+  });
+}
+
+function drawRecommendations(rows) {
+  if (!rows.length) {
+    byId('recommendations').replaceChildren(el('p', 'No similar customers found.'));
+    return;
+  }
+  const table = el('table');
+  const head = el('tr');
+  head.append(el('th', 'Product'), el('th', 'Similar customers', 'num'), el('th', 'Score', 'num'));
+  table.append(head, ...rows.map(row => {
+    const line = el('tr');
+    line.append(el('td', row.product), el('td', number(row.customers), 'num'), el('td', number(row.score), 'num'));
+    return line;
+  }));
+  byId('recommendations').replaceChildren(table);
+}
+
+async function showCustomer() {
+  const id = byId('customer').value;
+  const data = await get('/api/customer/' + encodeURIComponent(id));
+  byId('shown').textContent =
+    `Showing ${data.orders.length} of ${data.total_orders} orders. Point at a dot for details.`;
+  drawGraph(id, data.orders);
+  drawRecommendations(data.recommendations);
+}
+
+async function showProduct() {
+  bars('also', await get('/api/also-bought?product=' + encodeURIComponent(byId('product').value)));
+}
+
+async function start() {
+  const [overview, choices] = await Promise.all([get('/api/overview'), get('/api/choices')]);
+  const tiles = [['Orders', overview.totals.orders], ['Customers', overview.totals.customers],
+                 ['Products', overview.totals.products], ['Net revenue (INR)', overview.totals.revenue]];
+  byId('tiles').replaceChildren(...tiles.map(([label, value]) => {
+    const tile = el('div', undefined, 'card tile');
+    tile.append(el('span', label), el('b', number(value)));
+    return tile;
+  }));
+  bars('categories', overview.categories);
+  bars('cities', overview.cities);
+  byId('customer').replaceChildren(...choices.customers.map(id => el('option', id)));
+  byId('product').replaceChildren(...choices.products.map(name => el('option', name)));
+  byId('product').value = 'Running Shoes';
+  byId('customer').addEventListener('change', showCustomer);
+  byId('product').addEventListener('change', showProduct);
+  await Promise.all([showCustomer(), showProduct()]);
+}
+
+start().catch(error => {
+  document.querySelector('main').prepend(el('p', 'Could not load data: ' + error.message));
+});
+</script>
+</body>
+</html>
